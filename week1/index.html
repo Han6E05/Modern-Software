@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Roboflow Upload Demo (no OpenCV)</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    #canvas { border: 1px solid #ccc; max-width: 100%; }
+    .controls { margin-bottom: 12px; }
+    .label { font-weight: bold; margin-right: 8px; }
+  </style>
+</head>
+<body>
+  <h2>Roboflow Hosted Inference — Upload an Image</h2>
+
+  <div class="controls">
+    <input id="fileInput" type="file" accept="image/*" />
+    <button id="uploadBtn">Upload & Predict</button>
+    <span id="status"></span>
+  </div>
+
+  <div>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById("fileInput");
+    const uploadBtn = document.getElementById("uploadBtn");
+    const status = document.getElementById("status");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+
+    function drawBoxes(img, predictions) {
+      // Resize canvas to image size
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0);
+
+      ctx.lineWidth = 3;
+      ctx.font = "18px Arial";
+
+      (predictions || []).forEach(p => {
+        // Roboflow predictions commonly return x,y,width,height center-based
+        // If values seem normalized (<=1), scale them up to pixel coords using image size
+        let x = p.x, y = p.y, w = p.width, h = p.height;
+        if (Math.max(x, y, w, h) <= 1.0) {
+          x *= img.naturalWidth;
+          y *= img.naturalHeight;
+          w *= img.naturalWidth;
+          h *= img.naturalHeight;
+        }
+
+        // Convert from center (x,y) to top-left
+        const x1 = x - w / 2;
+        const y1 = y - h / 2;
+
+        // Choose color per class (quick hash)
+        const cls = p.class || p.label || "obj";
+        const colorHash = Math.abs(Array.from(cls).reduce((s, c) => s + c.charCodeAt(0), 0)) % 360;
+        ctx.strokeStyle = `hsl(${colorHash}, 80%, 45%)`;
+        ctx.fillStyle = ctx.strokeStyle;
+
+        ctx.strokeRect(x1, y1, w, h);
+
+        const conf = p.confidence ?? p.score ?? null;
+        const txt = conf ? `${cls} ${Number(conf).toFixed(2)}` : cls;
+        // label background
+        const measure = ctx.measureText(txt);
+        const pad = 6;
+        const labelW = measure.width + pad * 2;
+        const labelH = 22;
+        ctx.fillRect(x1, Math.max(0, y1 - labelH), labelW, labelH);
+        ctx.fillStyle = "#fff";
+        ctx.fillText(txt, x1 + pad, Math.max(14, y1 - 6));
+      });
+    }
+
+    uploadBtn.addEventListener("click", async () => {
+      const file = fileInput.files[0];
+      if (!file) {
+        alert("Pick an image first.");
+        return;
+      }
+      status.textContent = "Uploading...";
+      const form = new FormData();
+      form.append("image", file, file.name);
+
+      try {
+        const res = await fetch("/predict", { method: "POST", body: form });
+        const j = await res.json();
+        if (!res.ok) {
+          status.textContent = "Error: " + (j.error || res.statusText);
+          return;
+        }
+
+        status.textContent = "Got predictions — rendering...";
+        // show image and draw boxes
+        const img = new Image();
+        img.onload = () => {
+          // Roboflow returns predictions array (sometimes under j.predictions)
+          const predictions = j.predictions || j;
+          drawBoxes(img, predictions);
+          status.textContent = `Rendered ${predictions.length || 0} predictions`;
+        };
+        // Use a blob URL for the selected file so we don't need server image hosting
+        img.src = URL.createObjectURL(file);
+      } catch (err) {
+        status.textContent = "Error: " + err.message;
+      }
+    });
+  </script>
+</body>
+</html>
